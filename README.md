@@ -30,9 +30,26 @@ The job of `init` is to set up the Linux environment by doing the following:
 
 The `ginit` is actually a few things.. but the main part is some go code that will execute as `/init` and set up the environment for you.. in most cases it will then drop to a `busybox` shell. There is where you can modify it to do what ever you like!
 
-### Creating everyting!
+### Creating everything!
 
-The `ginit.sh` script will build the code/busybox and create a initrd container image, it will then extract the initrd.tar.gz to the local filesystem for you. It will also grab you a local copy of the latest Ubuntu Kernel.
+Run [ginit.sh](ginit.sh) with Bash from the repository root (requires Docker
+with Buildx). It builds the static init and Busybox binaries, downloads
+Tetragon, and extracts three gzip-compressed cpio initramdisks into the output
+directory:
+
+| Archive | Contents |
+| --- | --- |
+| `initramfs-init.cpio.gz` | Only `/init` |
+| `initramfs-busybox.cpio.gz` | `/init` and static Busybox with its applet symlinks |
+| `initramfs.cpio.gz` | `/init`, Busybox, and Tetragon's `/usr` files |
+
+The full image keeps its original name for compatibility. Select the desired
+archive with QEMU's `-initrd` option. The init-only image has no emergency
+shell; the two smaller images do not include Tetragon. Build the kernel
+separately using [kernel/build.sh](kernel/build.sh).
+
+The final image built by [initrd.Dockerfile](initrd.Dockerfile) contains all
+three archives. `make getramdisk` extracts all three into the repository root.
 
 ### Creating a disk image from a container!
 
@@ -47,8 +64,10 @@ and builds the initramfs using [ginit.sh](ginit.sh). Both builds must succeed
 before assets are attached to the release:
 
 - `linux-<kernel-version>-amd64` — bootable kernel image (bzImage).
-- `initramfs.cpio.gz` — compressed initramfs.
-- `SHA256SUMS` — SHA-256 checksums for both assets.
+- `initramfs-init.cpio.gz` — init-only initramfs.
+- `initramfs-busybox.cpio.gz` — initramfs with init and Busybox.
+- `initramfs.cpio.gz` — full initramfs with init, Busybox, and Tetragon.
+- `SHA256SUMS` — SHA-256 checksums for the kernel and all three initramdisks.
 
 The kernel configuration ([kernel/.config](kernel/.config)) is a slim,
 virtual-machine-only configuration for KVM-based hypervisors such as QEMU,

@@ -66,8 +66,12 @@ docker:
 getramdisk:
 
 	@ID=$$(docker create $(REPOSITORY)/$(TARGET):$(DOCKERTAG) null); \
-	docker cp $$ID:/initramfs.cpio.gz initramfs.cpio.gz ; docker rm $$ID
-	@echo Extracted ramdisk
+	test -n "$$ID" || exit 1; \
+	trap 'docker rm -f "$$ID" >/dev/null 2>&1 || true' EXIT; \
+	for ramdisk in initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz; do \
+		docker cp "$$ID:/$$ramdisk" "$$ramdisk" || exit 1; \
+	done
+	@echo Extracted all three ramdisks
 
 simplify:
 	@gofmt -s -l -w $(SRC)

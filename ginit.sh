@@ -20,13 +20,16 @@ echo "#"
 echo "# bin/build_world"
 sleep 3
 
-echo "Creating your ramdisk"
+echo "Creating your ramdisks (init, init+busybox, init+busybox+tetragon)"
 mkdir -p output
 docker buildx build  --platform linux/amd64 --load -t ginit:0.0 -f initrd.Dockerfile .
 docker create --name exporter ginit:0.0 null
 trap 'docker rm -f exporter >/dev/null 2>&1 || true' EXIT
-docker cp exporter:/initramfs.cpio.gz output/initramfs.cpio.gz
+for ramdisk in initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz; do
+	docker cp "exporter:/$ramdisk" "output/$ramdisk"
+done
 docker rm exporter
 trap - EXIT
+echo "Ramdisks written to output/ (initramfs.cpio.gz includes Tetragon)"
 echo "Here is a command you can run"
-echo 'qemu-system-x86_64 -nographic -kernel ./linux -append "root=/dev/sda console=ttyS0" -initrd ./initramfs.cpio.gz'
+echo 'qemu-system-x86_64 -nographic -kernel ./linux -append "root=/dev/sda console=ttyS0" -initrd ./output/initramfs.cpio.gz'

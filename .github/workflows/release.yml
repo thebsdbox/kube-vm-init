@@ -121,7 +121,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential clang-20 lld-20 llvm-20 flex bison bc pahole \
             zstd xz-utils openssl libelf-dev libssl-dev pkgconf cpio binutils \
-            autoconf automake autoconf-archive libtool libluajit-5.1-dev \
+            autoconf automake autoconf-archive libtool libltdl-dev libluajit-5.1-dev \
             zlib1g-dev libzstd-dev curl git ca-certificates
 
       - name: Build Shirudo kernel

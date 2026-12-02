@@ -10,11 +10,12 @@ import (
 	"os/signal"
 	"syscall"
 
+	"log/slog"
+
 	"github.com/plunder-app/BOOTy/pkg/plunderclient/types"
 	"github.com/plunder-app/BOOTy/pkg/utils"
 	"github.com/vishvananda/netlink"
 	"gopkg.in/yaml.v2"
-	"log/slog"
 
 	"github.com/digineo/go-dhclient"
 	"github.com/google/gopacket/layers"

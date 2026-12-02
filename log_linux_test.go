@@ -147,7 +147,7 @@ func TestInitLoggerForwardsAllLevelsAsJSON(t *testing.T) {
 	hostLines := strings.Split(strings.TrimSpace(host.received.String()), "\n")
 	want := []struct {
 		level, msg, key string
-		value          any
+		value           any
 	}{
 		{"DEBUG", "debugging", "detail", "mount options"},
 		{"INFO", "starting", "disk", "/dev/vda"},

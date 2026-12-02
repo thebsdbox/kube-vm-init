@@ -10,10 +10,11 @@ import (
 	"syscall"
 	"unicode"
 
+	"log/slog"
+
 	"github.com/thebsdbox/ginit/pkg/bpffsguard"
 	"github.com/thebsdbox/ginit/pkg/realm"
 	"golang.org/x/sys/unix"
-	"log/slog"
 )
 
 // bpffsGuard keeps the bpffs bind mount guard's eBPF programs attached for

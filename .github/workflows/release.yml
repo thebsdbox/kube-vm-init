@@ -100,6 +100,9 @@ jobs:
     needs: initramfs
     runs-on: ubuntu-26.04
     timeout-minutes: 180
+    env:
+      SHIRUDO_SRC: ${{ github.workspace }}/shirudo-source
+      CONTAINER: docker
     steps:
       - name: Check out release source
         uses: actions/checkout@v4
@@ -121,20 +124,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential clang-20 lld-20 llvm-20 flex bison bc pahole \
             zstd xz-utils openssl libelf-dev libssl-dev pkgconf cpio binutils \
-            autoconf automake autoconf-archive libtool libltdl-dev libluajit-5.1-dev \
-            zlib1g-dev libzstd-dev curl git ca-certificates
+            libguestfs-tools qemu-utils isc-dhcp-client cryptsetup-bin e2fsprogs \
+            curl git ca-certificates
           openssl list -public-key-algorithms | grep -i 'ML-DSA' > /dev/null
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
 
       - name: Build Shirudo kernel
         run: LLVM=-20 JOBS="$(nproc)" bash shirudo.sh kernel
 
-      - name: Install Shirudo BPF compiler
-        run: sudo sh shirudo-source/.github/scripts/install-clang.sh
-
-      - name: Build static Shirudo target
+      - name: Build signed Shirudo bundle against the release kernel
+        env:
+          BPF_VMLINUX_BTF: ${{ github.workspace }}/output/shirudo-kernel-45212180772/obj/vmlinux
+          TEST_VM_HOST_BUNDLE: ${{ github.workspace }}/shirudo-source/build/test-vm/host-bundle-bpf-next-verity
         run: |
-          make -C shirudo-source -j"$(nproc)" target \
-            BPF_VMLINUX_BTF="$GITHUB_WORKSPACE/output/shirudo-kernel-45212180772/obj/vmlinux"
+          bash "$SHIRUDO_SRC/testing/vm/build-bundle.sh"
 
       - name: Download base initramfs
         uses: actions/download-artifact@v4
@@ -143,11 +150,27 @@ jobs:
           path: output
 
       - name: Package Shirudo initramfs
+        env:
+          BASE_INITRAMFS: ${{ github.workspace }}/output/initramfs-busybox.cpio.gz
+          INITRAMFS: ${{ github.workspace }}/output/initramfs-shirudo.cpio.gz
         run: |
-          bash shirudo.sh initramfs output/initramfs-busybox.cpio.gz shirudo-source/shirudo-target
+          bash shirudo-vm.sh initramfs
           test -s output/linux-shirudo-amd64
           test -s output/initramfs-shirudo.cpio.gz
           gzip -t output/initramfs-shirudo.cpio.gz
+
+      - name: Package matching public runtime images
+        run: |
+          bundle="$SHIRUDO_SRC/build/test-vm/host-bundle-bpf-next-verity/verity"
+          images=()
+          for name in runtime config-boot-keys; do
+            for ext in img verity p7s roothash; do
+              test -s "$bundle/$name.$ext"
+              images+=("$name.$ext")
+            done
+          done
+          tar -czf output/shirudo-runtime.tar.gz -C "$bundle" "${images[@]}"
+          gzip -t output/shirudo-runtime.tar.gz
 
       - name: Upload Shirudo assets for publishing
         uses: actions/upload-artifact@v4
@@ -156,6 +179,7 @@ jobs:
           path: |
             output/linux-shirudo-amd64
             output/initramfs-shirudo.cpio.gz
+            output/shirudo-runtime.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -183,9 +207,9 @@ jobs:
           cd release-assets
           sha256sum "linux-$KERNEL_VERSION-amd64" \
             initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz \
-            linux-shirudo-amd64 initramfs-shirudo.cpio.gz > SHA256SUMS
+            linux-shirudo-amd64 initramfs-shirudo.cpio.gz shirudo-runtime.tar.gz > SHA256SUMS
           gh release upload "$RELEASE_TAG" \
             "linux-$KERNEL_VERSION-amd64" \
             initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz \
-            linux-shirudo-amd64 initramfs-shirudo.cpio.gz \
+            linux-shirudo-amd64 initramfs-shirudo.cpio.gz shirudo-runtime.tar.gz \
             SHA256SUMS --clobber

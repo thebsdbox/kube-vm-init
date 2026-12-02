@@ -8,11 +8,13 @@ const (
 	stNull         uint16 = 0x8000
 	stNoSessions   uint16 = 0x8001
 	stSessions     uint16 = 0x8002
+	stAttestNV     uint16 = 0x8014
 	stAttestCert   uint16 = 0x8017
 	stAttestQuote  uint16 = 0x8018
 	stCreation     uint16 = 0x8021
 	stVerified     uint16 = 0x8022
 	stAuthSecret   uint16 = 0x8023
+	stAuthSigned   uint16 = 0x8025
 	stHashCheck    uint16 = 0x8024
 	generatedValue uint32 = 0xff544347
 )
@@ -143,6 +145,9 @@ const (
 	ccNVReadLock          uint32 = 0x14F
 	ccObjectChangeAuth    uint32 = 0x150
 	ccPolicySecret        uint32 = 0x151
+	ccPolicySigned        uint32 = 0x160
+	ccNVCertify           uint32 = 0x184
+	ccPolicyNvWritten     uint32 = 0x18F
 	ccCreate              uint32 = 0x153
 	ccHMAC                uint32 = 0x155
 	ccLoad                uint32 = 0x157

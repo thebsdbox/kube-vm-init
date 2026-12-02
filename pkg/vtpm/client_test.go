@@ -690,6 +690,8 @@ type nvDef struct {
 	attrs uint32
 	size  uint16
 	auth  []byte
+	// policy is the authPolicy of the index.
+	policy []byte
 }
 
 func (d nvDef) public() []byte {
@@ -697,7 +699,7 @@ func (d nvDef) public() []byte {
 	w.u32(d.index)
 	w.u16(algSHA256)
 	w.u32(d.attrs)
-	w.tpm2b(nil)
+	w.tpm2b(d.policy)
 	w.u16(d.size)
 	return w.b
 }

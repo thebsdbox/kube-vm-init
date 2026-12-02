@@ -51,6 +51,15 @@ func (c *cmdCtx) nvAuthHandle() uint32 {
 	return rcHandleN(rcValue, 1)
 }
 
+// nvAuthHandleAt validates a TPMI_RH_NV_AUTH handle at position i.
+func (c *cmdCtx) nvAuthHandleAt(i int) uint32 {
+	h := c.handles[i]
+	if h == rhOwner || h == rhPlatform || uint8(h>>24) == htNVIndex {
+		return rcSuccess
+	}
+	return rcHandleN(rcValue, i+1)
+}
+
 func nvWriteChecks(auth, idx uint32, n *nvIndex) uint32 {
 	if n.has(nvWriteLocked) {
 		return rcNVLocked
@@ -438,7 +447,53 @@ func cmdNVRead(c *cmdCtx) uint32 {
 	return rcSuccess
 }
 
+func cmdNVCertify(c *cmdCtx) uint32 {
+	signer, rc := c.attestKey(0)
+	if rc != rcSuccess {
+		return rc
+	}
+	if rc := c.nvAuthHandleAt(1); rc != rcSuccess {
+		return rc
+	}
+	n, rc := c.nvIndexAt(2)
+	if rc != rcSuccess {
+		return rc
+	}
+	extra := c.p.tpm2b()
+	s, rc := c.attestScheme(signer)
+	if rc != rcSuccess {
+		return rc
+	}
+	size := c.p.u16()
+	offset := c.p.u16()
+	if rc := c.p.done(); rc != rcSuccess {
+		return rc
+	}
+	if len(extra) > maxDigest+2 {
+		return rcParamN(rcSize, 1)
+	}
+	if rc := nvReadChecks(c.handles[1], c.handles[2], n); rc != rcSuccess {
+		return rc
+	}
+	if int(size) > maxNVBuffer {
+		return rcParamN(rcValue, 3)
+	}
+	if int(offset) > len(n.data) {
+		return rcParamN(rcValue, 4)
+	}
+	if int(size) > len(n.data)-int(offset) {
+		return rcNVRange
+	}
+	data := c.attest(signer, stAttestNV, extra, func(w *writer) {
+		w.tpm2b(c.names[2])
+		w.u16(offset)
+		w.tpm2b(n.data[offset : int(offset)+int(size)])
+	})
+	return c.signAttest(signer, s, data)
+}
+
 func init() {
+	register(ccNVCertify, 3, 2, fEncIn|fEncOut, cmdNVCertify)
 	register(ccNVDefineSpace, 1, 1, fEncIn|fNV, cmdNVDefineSpace)
 	register(ccNVUndefineSpace, 2, 1, fNV, cmdNVUndefineSpace)
 	register(ccNVReadPublic, 1, 0, fEncOut, cmdNVReadPublic)

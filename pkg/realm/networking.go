@@ -72,8 +72,7 @@ func WriteNetPlan(chroot string, cfg *types.BootyConfig) error {
 	if err != nil {
 		return err
 	}
-	// TODO - remove netplan output
-	fmt.Printf("\n%s\n", b)
+	slog.Debug("generated netplan configuration", "configuration", string(b))
 
 	f, err := os.Create(chrootPath)
 	if err != nil {

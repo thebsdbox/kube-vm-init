@@ -141,6 +141,15 @@ not start Shirudo enforcement or establish a measured boot or attestation
 chain. For those, follow Shirudo's
 [boot integration guide](https://docs.shirudo.dev/operate/deploy/boot-integration.html).
 
+
+### Running Shirudo with the vTPM
+
+`ginit.vtpm=ephemeral|1` serves a software TPM 2.0 and `ginit.shirudo=init|try`
+runs `shirudo init` from the initramfs before the guest's init starts.
+`shirudo-vm.sh` builds the signed bundle, repacks the initramfs, boots a VM under
+kube-vm and exercises `shirudo upatch` and `shirudo attest`; see
+[docs/shirudo-vtpm.md](docs/shirudo-vtpm.md).
+
 ## Starting
 
 ```

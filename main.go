@@ -22,6 +22,13 @@ import (
 var bpffsGuard *bpffsguard.Guard
 
 func main() {
+	if os.Getenv(vtpmServiceEnv) != "" {
+		if err := runVTPMService(); err != nil {
+			slog.Error(fmt.Sprintf("vTPM service: %v", err))
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	setupLogging(initStage())
 	if port := os.Getenv("GINIT_VSOCK_SERVICE"); port != "" {
 		if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
@@ -143,6 +150,7 @@ func main() {
 	if err != nil {
 		slog.Error(fmt.Sprintf("Disk Error: [%v]", err))
 	}
+	startVTPM(stuffs, err == nil)
 
 	if stuffs["hostname"] != "" {
 		slog.Info(fmt.Sprintf("Setting hostname to %s", stuffs["hostname"]))

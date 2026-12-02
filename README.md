@@ -172,6 +172,27 @@ are visible in the running OS, including when its mounts are private. Only the
 host vsock CID is accepted. Startup errors are reported before the entrypoint
 is executed.
 
+## Init logs over virtio-vsock
+
+When `ginit.log_port=PORT` is on the kernel command line, init sends all
+`DEBUG`, `INFO`, `WARN`, and `ERROR` records exclusively to the host over
+virtio-vsock (CID 2, port `PORT`). kube-vm adds `ginit.log_port=1025` when a VM
+has a guest vsock port, collects the records, and shows them with
+`kubevmctl init-logs VM` and on the VM's **Init logs** tab in the web UI.
+
+Records are log/slog JSON lines (`time`, `level`, `msg` plus attributes) with a
+`stage` attribute: `init` (PID 1), `chroot` (the stage that executes the
+entrypoint) or `vsock-service`. PID 1 reads the port once `/proc` is mounted
+and then sends records logged before that point. Sending is best effort: up
+to 64 unsent records are retained and retried at most every 5 seconds when
+new records arrive, writes
+time out after 2 seconds, and long string values are shortened to 2 KiB. The
+socket is close-on-exec, so the entrypoint never inherits it. Without the
+option, init logs are discarded. There is no console fallback. Standard Go
+`log` output, disk-helper diagnostics, and Tetragon output also use this
+mechanism. The guest entrypoint and interactive emergency shell retain their
+console streams; their output and kernel messages are not init log records.
+
 ## Memory-only file injection
 
 An updated `kubevmctl` can send live data over the same vsock port:

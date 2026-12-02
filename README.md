@@ -97,6 +97,50 @@ supports manual runs with an existing `release_tag` and an optional
 `kernel_version` override. Reruns replace assets with the same names.
 The selected kernel version must be available on kernel.org.
 
+### Experimental Shirudo artifacts
+
+Build the optional x86-64 kernel from the pinned, checksum-verified
+[Shirudo](https://github.com/shirudo-dev/shirudo) CI source snapshot. It
+keeps Shirudo's signed BPF loader and LSM patches and enables the TPM proxy,
+virtio-MMIO (including console and vsock), and PID namespaces for ginit.
+
+On Ubuntu, install the kernel build dependencies (LLVM 20 matches the
+pinned upstream build):
+
+```sh
+sudo apt-get install --no-install-recommends \
+    make clang-20 lld-20 llvm-20 flex bison bc pahole zstd xz-utils openssl \
+    libelf-dev libssl-dev pkgconf cpio binutils
+LLVM=-20 bash shirudo.sh kernel
+```
+
+Allow several GiB for the unpacked sources and build files. The kernel build
+uses all available cores (`nproc`) by default. Use `OUTPUT_DIR` to select a
+filesystem with enough space and `JOBS` to limit parallel jobs on
+memory-constrained hosts.
+
+Build the static `shirudo-target` executable with `make target` in the
+Shirudo checkout, following its [build requirements](https://docs.shirudo.dev/operate/plan/system-requirements.html).
+
+```sh
+bash shirudo.sh initramfs output/initramfs-busybox.cpio.gz /path/to/shirudo-target
+```
+
+The initramfs step needs GNU `cpio` and `readelf` and adds `/usr/bin/shirudo`
+to the supplied ginit + BusyBox archive. `OUTPUT_DIR` defaults to `output`.
+The artifacts are `linux-shirudo-amd64` and `initramfs-shirudo.cpio.gz`;
+the release workflow publishes both alongside the standard assets and includes
+them in `SHA256SUMS`. It builds the target from the Shirudo revision associated
+with the pinned kernel source, using that kernel's BTF.
+
+Use a vTPM-enabled ginit (`feature/vtpm`) in the base archive and pass
+`ginit.vtpm=ephemeral` for a disposable TPM, or `ginit.vtpm=1` with a
+writable `newroot=` volume for persistent state. The Shirudo executable is
+available in the initramfs, not in the chrooted workload. Packaging it does
+not start Shirudo enforcement or establish a measured boot or attestation
+chain. For those, follow Shirudo's
+[boot integration guide](https://docs.shirudo.dev/operate/deploy/boot-integration.html).
+
 ## Starting
 
 ```

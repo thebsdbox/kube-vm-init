@@ -95,9 +95,73 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  shirudo:
+    name: Build Shirudo kernel and initramfs
+    needs: initramfs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Check out matching Shirudo source
+        uses: actions/checkout@v4
+        with:
+          repository: shirudo-dev/shirudo
+          ref: 958c5beca2e806b35c110b988895cdd23bb7ecf5
+          path: shirudo-source
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang-20 lld-20 llvm-20 flex bison bc pahole \
+            zstd xz-utils openssl libelf-dev libssl-dev pkgconf cpio binutils \
+            autoconf automake autoconf-archive libtool libluajit-5.1-dev \
+            zlib1g-dev libzstd-dev curl git ca-certificates
+
+      - name: Build Shirudo kernel
+        run: LLVM=-20 JOBS="$(nproc)" bash shirudo.sh kernel
+
+      - name: Install Shirudo BPF compiler
+        run: sudo sh shirudo-source/.github/scripts/install-clang.sh
+
+      - name: Build static Shirudo target
+        run: |
+          make -C shirudo-source -j"$(nproc)" target \
+            BPF_VMLINUX_BTF="$GITHUB_WORKSPACE/output/shirudo-kernel-45212180772/obj/vmlinux"
+
+      - name: Download base initramfs
+        uses: actions/download-artifact@v4
+        with:
+          name: release-initramfs
+          path: output
+
+      - name: Package Shirudo initramfs
+        run: |
+          bash shirudo.sh initramfs output/initramfs-busybox.cpio.gz shirudo-source/shirudo-target
+          test -s output/linux-shirudo-amd64
+          test -s output/initramfs-shirudo.cpio.gz
+          gzip -t output/initramfs-shirudo.cpio.gz
+
+      - name: Upload Shirudo assets for publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-shirudo
+          path: |
+            output/linux-shirudo-amd64
+            output/initramfs-shirudo.cpio.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   publish:
     name: Attach assets to release
-    needs: [kernel, initramfs]
+    needs: [kernel, initramfs, shirudo]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -117,8 +181,10 @@ jobs:
         run: |
           cd release-assets
           sha256sum "linux-$KERNEL_VERSION-amd64" \
-            initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz > SHA256SUMS
+            initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz \
+            linux-shirudo-amd64 initramfs-shirudo.cpio.gz > SHA256SUMS
           gh release upload "$RELEASE_TAG" \
             "linux-$KERNEL_VERSION-amd64" \
             initramfs-init.cpio.gz initramfs-busybox.cpio.gz initramfs.cpio.gz \
+            linux-shirudo-amd64 initramfs-shirudo.cpio.gz \
             SHA256SUMS --clobber

@@ -114,9 +114,10 @@ sudo apt-get install --no-install-recommends \
 LLVM=-20 bash shirudo.sh kernel
 ```
 
-Allow several GiB for the unpacked sources and build files. Use `OUTPUT_DIR`
-to select a filesystem with enough space and `JOBS` to limit parallel jobs
-on memory-constrained hosts.
+Allow several GiB for the unpacked sources and build files. The kernel build
+uses all available cores (`nproc`) by default. Use `OUTPUT_DIR` to select a
+filesystem with enough space and `JOBS` to limit parallel jobs on
+memory-constrained hosts.
 
 Build the static `shirudo-target` executable with `make target` in the
 Shirudo checkout, following its [build requirements](https://docs.shirudo.dev/operate/plan/system-requirements.html).
@@ -128,7 +129,9 @@ bash shirudo.sh initramfs output/initramfs-busybox.cpio.gz /path/to/shirudo-targ
 The initramfs step needs GNU `cpio` and `readelf` and adds `/usr/bin/shirudo`
 to the supplied ginit + BusyBox archive. `OUTPUT_DIR` defaults to `output`.
 The artifacts are `linux-shirudo-amd64` and `initramfs-shirudo.cpio.gz`;
-standard build and release outputs are unchanged.
+the release workflow publishes both alongside the standard assets and includes
+them in `SHA256SUMS`. It builds the target from the Shirudo revision associated
+with the pinned kernel source, using that kernel's BTF.
 
 Use a vTPM-enabled ginit (`feature/vtpm`) in the base archive and pass
 `ginit.vtpm=ephemeral` for a disposable TPM, or `ginit.vtpm=1` with a

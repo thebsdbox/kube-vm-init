@@ -397,7 +397,7 @@ func TestNVIndices(t *testing.T) {
 	if new(big.Int).SetBytes(second).Uint64() != new(big.Int).SetBytes(first).Uint64()+1 {
 		t.Fatalf("counter went from %x to %x", first, second)
 	}
-	c.wantRC(c.nvWrite(ctr.index, ctr.index, pw(nil), make([]byte, 8), 0), rcAttributes|rcP|1<<8)
+	c.wantRC(c.nvWrite(ctr.index, ctr.index, pw(nil), make([]byte, 8), 0), rcHandleN(rcAttributes, 2))
 
 	bits := nvDef{index: 0x01500003, attrs: rw | ntBits<<nvTypeShift, size: 8}
 	c.nvDefine(bits)

@@ -98,7 +98,7 @@ jobs:
   shirudo:
     name: Build Shirudo kernel and initramfs
     needs: initramfs
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:
       - name: Check out release source
@@ -123,6 +123,7 @@ jobs:
             zstd xz-utils openssl libelf-dev libssl-dev pkgconf cpio binutils \
             autoconf automake autoconf-archive libtool libltdl-dev libluajit-5.1-dev \
             zlib1g-dev libzstd-dev curl git ca-certificates
+          openssl list -public-key-algorithms | grep -i 'ML-DSA' > /dev/null
 
       - name: Build Shirudo kernel
         run: LLVM=-20 JOBS="$(nproc)" bash shirudo.sh kernel

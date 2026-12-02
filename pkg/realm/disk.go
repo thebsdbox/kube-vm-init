@@ -36,7 +36,7 @@ import (
 func PartProbe(device string) error {
 	// TTY hack to support ctrl+c
 	cmd := exec.Command("/usr/sbin/partprobe", device)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	logCommandOutput(cmd)
 
 	err := cmd.Start()
 	if err != nil {
@@ -55,7 +55,7 @@ func PartProbe(device string) error {
 func EnableLVM() error {
 	// TTY hack to support ctrl+c
 	cmd := exec.Command("/sbin/lvm", "vgchange", "-ay")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	logCommandOutput(cmd)
 
 	err := cmd.Start()
 	if err != nil {
@@ -137,7 +137,7 @@ func GrowLVMRoot(drive, volume string, partition int) error {
 	chrootCommands = append(chrootCommands, resizeFilesystem)
 	for x := range chrootCommands {
 		cmd := exec.Command("/usr/sbin/chroot", chrootCommands[x]...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		logCommandOutput(cmd)
 
 		err := cmd.Start()
 		if err != nil {
@@ -162,16 +162,26 @@ func Wipe(device string) error {
 	count := "count=100"
 
 	cmd := exec.Command("/bin/dd", input, output, blockSize, count)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	logCommandOutput(cmd)
 
 	err := cmd.Start()
 	if err != nil {
 		return fmt.Errorf("Disk Wipe command error [%v]", err)
 	}
-	slog.Info(fmt.Sprintf("Waiting for command to finish..."))
+	slog.Info("Waiting for command to finish...")
 	err = cmd.Wait()
 	if err != nil {
 		return fmt.Errorf("Disk Wipe [%v]", err)
 	}
 	return nil
+}
+
+// logCommandOutput routes helper diagnostics through the init logger while
+// leaving input on the console. Interactive shells and guest entrypoints keep
+// their own console output instead.
+func logCommandOutput(cmd *exec.Cmd) {
+	logger := slog.Default().With("command", cmd.Path)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = slog.NewLogLogger(logger.Handler(), slog.LevelInfo).Writer()
+	cmd.Stderr = slog.NewLogLogger(logger.Handler(), slog.LevelWarn).Writer()
 }

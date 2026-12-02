@@ -8,11 +8,13 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"unicode"
+
+	"log/slog"
 
 	"github.com/thebsdbox/ginit/pkg/bpffsguard"
 	"github.com/thebsdbox/ginit/pkg/realm"
 	"golang.org/x/sys/unix"
-	"log/slog"
 )
 
 // bpffsGuard keeps the bpffs bind mount guard's eBPF programs attached for
@@ -27,6 +29,7 @@ func main() {
 		}
 		os.Exit(0)
 	}
+	setupLogging(initStage())
 	if port := os.Getenv("GINIT_VSOCK_SERVICE"); port != "" {
 		if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
 			slog.Error(fmt.Sprintf("disable vsock service core dumps: %v", err))
@@ -114,6 +117,7 @@ func main() {
 	slog.Info(fmt.Sprintf("eth0 mac %s", mac))
 
 	stuffs, err := ParseCmdLine(CmdlinePath)
+	configureHostLog(stuffs[logPortCmdline])
 	if err != nil {
 		slog.Error(err.Error())
 	}
@@ -176,6 +180,7 @@ func main() {
 		"GINIT_CHROOT=/mnt",
 		fmt.Sprintf("GINIT_ENTRYPOINT=%s", stuffs["entrypoint"]),
 		fmt.Sprintf("GINIT_VSOCK_PORT=%s", stuffs["ginit.vsock_port"]),
+		fmt.Sprintf("%s=%s", logPortEnv, hostLogPort()),
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWNS,
@@ -193,7 +198,7 @@ func main() {
 			slog.Info("Restarting")
 			realm.Reboot()
 		}
-		fmt.Println(s.String()) // ... do something ...|||
+		slog.Info("received signal", "signal", s.String())
 	}()
 	err = cmd.Start()
 	if err != nil {
@@ -207,6 +212,18 @@ func main() {
 	realm.Shell()
 
 	realm.Reboot()
+}
+
+// initStage names the running process for host log records.
+func initStage() string {
+	switch {
+	case os.Getenv("GINIT_VSOCK_SERVICE") != "":
+		return "vsock-service"
+	case os.Getenv("GINIT_CHROOT") != "":
+		return "chroot"
+	default:
+		return "init"
+	}
 }
 
 func enterChrootStage() error {
@@ -291,7 +308,9 @@ func ParseCmdLine(path string) (m map[string]string, err error) {
 		if r == '"' {
 			quoted = !quoted
 		}
-		return !quoted && r == ' '
+		// /proc/cmdline ends in a newline, which must not stick to the
+		// last value.
+		return !quoted && unicode.IsSpace(r)
 	})
 
 	for x := range a {
@@ -305,40 +324,19 @@ func ParseCmdLine(path string) (m map[string]string, err error) {
 
 func startTetragon() error {
 	cmd := exec.Command("/usr/local/bin/tetragon", "--kernel", "6.1")
-	//cmd.Stdout = os.Stdout
+	logger := slog.Default().With("component", "tetragon")
+	cmd.Stdout = slog.NewLogLogger(logger.Handler(), slog.LevelInfo).Writer()
+	cmd.Stderr = slog.NewLogLogger(logger.Handler(), slog.LevelWarn).Writer()
 	err := cmd.Start()
 	if err != nil {
 		return err
 	}
 
-	fmt.Println(`                   [@@@@@@@@@@@@@@@@@@@@]                   
-        @@@@@@@@@@========================@@@@@@@@@@        
-        @@========================================@@        
-        @@========================================@@        
-        @@========================================@@        
-        @@========================================@@        
-        @@@@@@@@@@@@@@@@@@========@@@@@@@@@@@@@@@@@@        
-                        @@========@@                        
-        @@@@@@@@@@@@@@@ @@========@@ @@@@@@@@@@@@@@@        
-        @@***********@@ @@========@@ @>>>>>>>>>>>>@@        
-        @(***********@@ @@========@@ @>>>>>>>>>>>>]@        
-        @[***********@@ @@========@@ @>>>>>>>>>>>>}@        
-        @@@@@@@@@@@@@@@ @@========@@ @@@@@@@@@@@@@@@        
-                        @@========@@                        
-        @@%@@@@@@@@@@@@ @@========@@ @@@@@@@@@@@@@@@        
-         @@==========@@ @@========@@ @(((((((((((@@         
-         @@==========@@ @@========@{ @(((((((((((@@         
-          @@=========@@ @@========@] @((((((((((@@          
-           @@@@@@@@@@@@ @@========@  @@@@@@@@@@@@           
-                        @@========@                         
-             @@@@@@@@@@ @@========@  @@@@@@@@@@             
-              @@)))))[@ @@========@  @<<<<<<@@              
-                @@))))@ @@========@  @<<<<@@                
-                  @@))@ @@========@  @<<@@                  
-                    @@@ @@========@  @@@                    
-                         @@======@@                         
-                           @@@@@@         `)
-
-	fmt.Println("Secured by Tetragon - https://tetragon.io")
+	slog.Info("Secured by Tetragon", "url", "https://tetragon.io")
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			logger.Error("Tetragon exited", "error", err)
+		}
+	}()
 	return nil
 }

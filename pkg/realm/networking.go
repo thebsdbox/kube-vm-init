@@ -10,11 +10,12 @@ import (
 	"os/signal"
 	"syscall"
 
+	"log/slog"
+
 	"github.com/plunder-app/BOOTy/pkg/plunderclient/types"
 	"github.com/plunder-app/BOOTy/pkg/utils"
 	"github.com/vishvananda/netlink"
 	"gopkg.in/yaml.v2"
-	"log/slog"
 
 	"github.com/digineo/go-dhclient"
 	"github.com/google/gopacket/layers"
@@ -72,8 +73,7 @@ func WriteNetPlan(chroot string, cfg *types.BootyConfig) error {
 	if err != nil {
 		return err
 	}
-	// TODO - remove netplan output
-	fmt.Printf("\n%s\n", b)
+	slog.Debug("generated netplan configuration", "configuration", string(b))
 
 	f, err := os.Create(chrootPath)
 	if err != nil {

@@ -60,14 +60,18 @@ The `image2disk.sh <name:tag>` script will pull a docker image and convert it to
 Publishing a GitHub release runs [the release workflow](.github/workflows/release.yml)
 against the release tag. It builds an x86-64 kernel without modules using
 [kernel/build.sh](kernel/build.sh) and the configuration in the kernel folder,
-and builds the initramfs using [ginit.sh](ginit.sh). Both builds must succeed
+and builds the initramfs using [ginit.sh](ginit.sh). It also builds the Shirudo
+kernel and signed initramfs described below. All builds must succeed
 before assets are attached to the release:
 
 - `linux-<kernel-version>-amd64` — bootable kernel image (bzImage).
 - `initramfs-init.cpio.gz` — init-only initramfs.
 - `initramfs-busybox.cpio.gz` — initramfs with init and Busybox.
 - `initramfs.cpio.gz` — full initramfs with init, Busybox, and Tetragon.
-- `SHA256SUMS` — SHA-256 checksums for the kernel and all three initramdisks.
+- `linux-shirudo-amd64` — Shirudo-patched bootable kernel.
+- `initramfs-shirudo.cpio.gz` — ginit, Busybox, and signed Shirudo bootstrap settings.
+- `shirudo-runtime.tar.gz` — matching signed runtime and config images.
+- `SHA256SUMS` — SHA-256 checksums for all release assets.
 
 The kernel configuration ([kernel/.config](kernel/.config)) is a slim,
 virtual-machine-only configuration for KVM-based hypervisors such as QEMU,
@@ -129,16 +133,24 @@ bash shirudo.sh initramfs output/initramfs-busybox.cpio.gz /path/to/shirudo-targ
 The initramfs step needs GNU `cpio` and `readelf` and adds `/usr/bin/shirudo`
 to the supplied ginit + BusyBox archive. `OUTPUT_DIR` defaults to `output`.
 The artifacts are `linux-shirudo-amd64` and `initramfs-shirudo.cpio.gz`;
-the release workflow publishes both alongside the standard assets and includes
-them in `SHA256SUMS`. It builds the target from the Shirudo revision associated
-with the pinned kernel source, using that kernel's BTF.
+the local command above only adds the executable.
 
-Use a vTPM-enabled ginit (`feature/vtpm`) in the base archive and pass
+The release workflow instead builds a signed bundle from the pinned Shirudo
+revision using the freshly built kernel's BTF, then packages it with
+`shirudo-vm.sh initramfs`. The released `initramfs-shirudo.cpio.gz` includes
+`/init`, Busybox, `/usr/bin/shirudo`, the trusted operator certificate, and
+authenticated bootstrap settings. It publishes `shirudo-runtime.tar.gz` with
+the matching public runtime and config images; private signing keys are not
+uploaded. These are experimental test-bundle assets, not production policy.
+
+Extract `shirudo-runtime.tar.gz` into `/var/lib/shirudo/images` on the guest's
+root disk, and boot the kernel and initramfs from the **same release** with
+the command line in [docs/shirudo-vtpm.md](docs/shirudo-vtpm.md).
+Pass
 `ginit.vtpm=ephemeral` for a disposable TPM, or `ginit.vtpm=1` with a
-writable `newroot=` volume for persistent state. The Shirudo executable is
-available in the initramfs, not in the chrooted workload. Packaging it does
-not start Shirudo enforcement or establish a measured boot or attestation
-chain. For those, follow Shirudo's
+writable `newroot=` volume for persistent state, and `ginit.shirudo=init` to
+run the bootstrap hook. Packaging alone does not establish a measured boot
+or attestation chain. For production integration, follow Shirudo's
 [boot integration guide](https://docs.shirudo.dev/operate/deploy/boot-integration.html).
 
 

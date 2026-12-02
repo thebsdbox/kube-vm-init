@@ -654,3 +654,19 @@ func TestDictionaryAttackLockout(t *testing.T) {
 	c.wantRC(c.call(ccDALockReset, []uint32{rhLockout}, []use{pw([]byte("guess"))}, nil), 0x98E)
 	c.wantRC(c.call(ccDALockReset, []uint32{rhLockout}, []use{pw(nil)}, nil), rcLockout)
 }
+
+func TestAuditSession(t *testing.T) {
+	c := newTestTPM(t)
+	srk := c.createPrimary(rhOwner, pw(nil), eccTemplate(attrsStorage, symAES, algNull, nil), nil)
+	s := c.startSession(seHMAC, srk.handle, rhNull, nil)
+
+	// shirudo reads the clock and NV indices under an audit HMAC session.
+	c.ok(c.call(ccReadClock, nil, []use{{s: s, attrs: sessContinue | sessAudit}}, nil))
+	c.ok(c.call(ccReadClock, nil, []use{{s: s, attrs: sessContinue | sessAudit}}, nil))
+	// Once audited, every use must keep the attribute.
+	c.wantRC(c.call(ccReadClock, nil, []use{{s: s, attrs: sessContinue}}, nil), 0x982)
+	// Password sessions and policy sessions cannot audit.
+	c.wantRC(c.call(ccReadClock, nil, []use{{attrs: sessAudit}}, nil), 0x982)
+	p := c.startSession(sePolicy, srk.handle, rhNull, nil)
+	c.wantRC(c.call(ccReadClock, nil, []use{{s: p, attrs: sessContinue | sessAudit}}, nil), 0x982)
+}

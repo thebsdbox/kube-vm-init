@@ -20,6 +20,11 @@ type session struct {
 	saved bool
 	seq   uint64
 
+	// audit is set once a command used the session with the audit attribute;
+	// auditDigest then chains each command and response hash.
+	audit       bool
+	auditDigest []byte
+
 	digest          []byte
 	authValueNeeded bool
 	passwordNeeded  bool

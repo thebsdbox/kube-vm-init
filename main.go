@@ -150,7 +150,12 @@ func main() {
 	if err != nil {
 		slog.Error(fmt.Sprintf("Disk Error: [%v]", err))
 	}
-	startVTPM(stuffs, err == nil)
+	rootMounted := err == nil
+	startVTPM(stuffs, rootMounted)
+	if !startShirudo(stuffs, rootMounted) {
+		slog.Error("Shirudo is required but did not start, powering off")
+		realm.Reboot()
+	}
 
 	if stuffs["hostname"] != "" {
 		slog.Info(fmt.Sprintf("Setting hostname to %s", stuffs["hostname"]))

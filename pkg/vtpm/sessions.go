@@ -35,6 +35,8 @@ type session struct {
 	pcrCounter      uint32
 	localitySet     bool
 	localities      uint8
+	nvWrittenSet    bool
+	nvWritten       bool
 	timeout         time.Time
 }
 
@@ -56,6 +58,8 @@ func (s *session) resetPolicy() {
 	s.pcrCounter = 0
 	s.localitySet = false
 	s.localities = 0
+	s.nvWrittenSet = false
+	s.nvWritten = false
 	s.timeout = time.Time{}
 }
 
@@ -436,7 +440,106 @@ func cmdPolicyAuthorize(c *cmdCtx) uint32 {
 	return rcSuccess
 }
 
+func cmdPolicyNvWritten(c *cmdCtx) uint32 {
+	s, rc := c.policySession(0)
+	if rc != rcSuccess {
+		return rc
+	}
+	b := c.p.u8()
+	if rc := c.p.done(); rc != rcSuccess {
+		return rc
+	}
+	if b > 1 {
+		return rcParamN(rcValue, 1)
+	}
+	written := b == 1
+	if s.nvWrittenSet && s.nvWritten != written {
+		return rcParamN(rcValue, 1)
+	}
+	s.update(ccPolicyNvWritten, []byte{b})
+	s.nvWrittenSet = true
+	s.nvWritten = written
+	return rcSuccess
+}
+
+func cmdPolicySigned(c *cmdCtx) uint32 {
+	t := c.t
+	o, rc := c.objectAt(0)
+	if rc != rcSuccess {
+		return rc
+	}
+	s, rc := c.policySession(1)
+	if rc != rcSuccess {
+		return rc
+	}
+	nonceTPM := c.p.tpm2b()
+	cpHashA := c.p.tpm2b()
+	policyRef := c.p.tpm2b()
+	expiration := int32(c.p.u32())
+	sig, rc := readSignature(c.p)
+	if rc != rcSuccess && !c.p.bad {
+		return rcParamN(rc, 5)
+	}
+	if rc := c.p.done(); rc != rcSuccess {
+		return rc
+	}
+	if !o.pub.has(objSign) || o.pub.typ == algSymCipher {
+		return rcHandleN(rcScheme, 1)
+	}
+	if len(nonceTPM) != 0 && !hmac.Equal(nonceTPM, s.nonceTPM) {
+		return rcParamN(rcNonce, 1)
+	}
+	if len(cpHashA) != 0 {
+		if len(cpHashA) != hashSize(s.authHash) {
+			return rcParamN(rcSize, 2)
+		}
+		if s.cpHash != nil && !hmac.Equal(s.cpHash, cpHashA) {
+			return rcCpHash
+		}
+	}
+	if len(policyRef) > maxDigest {
+		return rcParamN(rcSize, 3)
+	}
+	if expiration < 0 && len(nonceTPM) == 0 {
+		return rcParamN(rcExpired, 4)
+	}
+	if hashSize(sig.hash) == 0 && sig.alg != algNull {
+		return rcParamN(rcHash, 5)
+	}
+	if ks := o.pub.scheme; ks.alg != algNull && (ks.alg != sig.alg || ks.hash != sig.hash) {
+		return rcParamN(rcScheme, 5)
+	}
+	// The signed digest is H(nonceTPM || expiration || cpHashA || policyRef).
+	aHash := hashBytes(sig.hash, nonceTPM, u32be(uint32(expiration)), cpHashA, policyRef)
+	if !verify(o, aHash, sig) {
+		return rcParamN(rcSignature, 5)
+	}
+	var timeout []byte
+	if expiration != 0 {
+		secs := int64(expiration)
+		if secs < 0 {
+			secs = -secs
+		}
+		deadline := time.Now().Add(time.Duration(secs) * time.Second)
+		if s.typ != seTrial && (s.timeout.IsZero() || deadline.Before(s.timeout)) {
+			s.timeout = deadline
+		}
+		timeout = binaryU64(t.timeMs() + uint64(secs)*1000)
+	}
+	if len(cpHashA) != 0 {
+		s.cpHash = cpHashA
+	}
+	s.update(ccPolicySigned, c.names[0])
+	s.update2(policyRef)
+	c.out.tpm2b(timeout)
+	// Policy tickets are not supported, so the ticket is the NULL ticket.
+	ticket{tag: stAuthSigned, hierarchy: rhNull}.marshal(&c.out)
+	return rcSuccess
+}
+
 func init() {
+	register(ccPolicyNvWritten, 1, 0, 0, cmdPolicyNvWritten)
+	register(ccPolicySigned, 2, 0, fEncIn|fEncOut, cmdPolicySigned)
 	register(ccStartAuthSession, 2, 0, fRHandle|fEncIn|fEncOut, cmdStartAuthSession)
 	register(ccPolicyRestart, 1, 0, 0, cmdPolicyRestart)
 	register(ccPolicyGetDigest, 1, 0, fEncOut, cmdPolicyGetDigest)

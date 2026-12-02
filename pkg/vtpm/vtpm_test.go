@@ -670,3 +670,122 @@ func TestAuditSession(t *testing.T) {
 	p := c.startSession(sePolicy, srk.handle, rhNull, nil)
 	c.wantRC(c.call(ccReadClock, nil, []use{{s: p, attrs: sessContinue | sessAudit}}, nil), 0x982)
 }
+
+func TestPolicyNvWritten(t *testing.T) {
+	c := newTestTPM(t)
+	zero := make([]byte, 32)
+	notWritten := sha(zero, u32be(ccPolicyNvWritten), []byte{0})
+	idx := nvDef{index: 0x01500010, attrs: nvPolicyWrite | nvPolicyRead | nvNoDA, size: 8, policy: notWritten}
+	c.nvDefine(idx)
+
+	trial := c.startSession(seTrial, rhNull, rhNull, nil)
+	c.ok(c.call(ccPolicyNvWritten, []uint32{trial.handle}, nil, []byte{0}))
+	if got := c.policyDigest(trial); !bytes.Equal(got, notWritten) {
+		t.Fatalf("PolicyNvWritten digest %x", got)
+	}
+	c.wantRC(c.call(ccPolicyNvWritten, []uint32{trial.handle}, nil, []byte{1}), rcParamN(rcValue, 1))
+
+	s := c.startSession(sePolicy, rhNull, rhNull, nil)
+	c.ok(c.call(ccPolicyNvWritten, []uint32{s.handle}, nil, []byte{0}))
+	c.ok(c.nvWrite(idx.index, idx.index, use{s: s}, []byte("12345678"), 0))
+
+	// The index is written now, so the assertion made earlier no longer holds.
+	s = c.startSession(sePolicy, rhNull, rhNull, nil)
+	c.ok(c.call(ccPolicyNvWritten, []uint32{s.handle}, nil, []byte{0}))
+	c.wantRC(c.nvRead(idx.index, idx.index, use{s: s}, 8, 0), rcSessN(rcPolicyFail, 1))
+}
+
+func TestNVCertify(t *testing.T) {
+	c := newTestTPM(t)
+	ak := c.createPrimary(rhOwner, pw(nil), eccTemplate(attrsSign, symNull, algECDSA, nil), nil)
+	idx := nvDef{index: 0x01500011, attrs: nvOwnerWrite | nvOwnerRead | nvNoDA, size: 16}
+	c.nvDefine(idx)
+	var p writer
+	p.tpm2b(nil)
+	p.u16(algNull)
+	p.u16(4)
+	p.u16(2)
+	c.wantRC(c.call(ccNVCertify, []uint32{ak.handle, rhOwner, idx.index}, []use{pw(nil), pw(nil)}, p.b), rcNVUninit)
+	c.ok(c.nvWrite(rhOwner, idx.index, pw(nil), []byte("0123456789abcdef"), 0))
+
+	p = writer{}
+	p.tpm2b([]byte("nonce"))
+	p.u16(algNull)
+	p.u16(4)
+	p.u16(2)
+	r := c.ok(c.call(ccNVCertify, []uint32{ak.handle, rhOwner, idx.index}, []use{pw(nil), pw(nil)}, p.b)).r
+	attest := r.tpm2b()
+	verifyECDSA(t, ak.pub, sha(attest), r)
+	a := newReader(attest)
+	if a.u32() != generatedValue || a.u16() != stAttestNV {
+		t.Fatal("not a TPMS_ATTEST of type NV")
+	}
+	a.tpm2b() // qualifiedSigner
+	if got := a.tpm2b(); string(got) != "nonce" {
+		t.Fatalf("extraData %q", got)
+	}
+	a.u64()
+	a.u32()
+	a.u32()
+	a.u8()
+	a.u64()
+	if got := a.tpm2b(); !bytes.Equal(got, c.name(idx.index)) {
+		t.Fatalf("index name %x", got)
+	}
+	if off, data := a.u16(), a.tpm2b(); off != 2 || string(data) != "2345" {
+		t.Fatalf("offset %d contents %q", off, data)
+	}
+}
+
+func TestPolicySigned(t *testing.T) {
+	c := newTestTPM(t)
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pub writer
+	pub.u16(algECC)
+	pub.u16(algSHA256)
+	pub.u32(objUserWithAuth | objSign)
+	pub.tpm2b(nil)
+	pub.u16(algNull)
+	pub.u16(algECDSA)
+	pub.u16(algSHA256)
+	pub.u16(curveP256)
+	pub.u16(algNull)
+	pub.tpm2b(signer.X.FillBytes(make([]byte, 32)))
+	pub.tpm2b(signer.Y.FillBytes(make([]byte, 32)))
+	var p writer
+	p.u16(0)
+	p.tpm2b(pub.b)
+	p.u32(rhOwner)
+	res := c.ok(c.call(ccLoadExternal, nil, nil, p.b))
+	key, name := res.handle, res.r.tpm2b()
+
+	ref := []byte("writer 1")
+	want := sha(sha(make([]byte, 32), u32be(ccPolicySigned), name), ref)
+	policySigned := func(s *testSession, signedRef []byte) result {
+		aHash := sha(s.nonceTPM, u32be(0), nil, signedRef)
+		sr, ss, err := ecdsa.Sign(rand.Reader, signer, aHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p writer
+		p.tpm2b(s.nonceTPM)
+		p.tpm2b(nil)
+		p.tpm2b(ref)
+		p.u32(0)
+		p.u16(algECDSA)
+		p.u16(algSHA256)
+		p.tpm2b(sr.Bytes())
+		p.tpm2b(ss.Bytes())
+		return c.call(ccPolicySigned, []uint32{key, s.handle}, nil, p.b)
+	}
+	s := c.startSession(sePolicy, rhNull, rhNull, nil)
+	c.ok(policySigned(s, ref))
+	if got := c.policyDigest(s); !bytes.Equal(got, want) {
+		t.Fatalf("PolicySigned digest %x", got)
+	}
+	s = c.startSession(sePolicy, rhNull, rhNull, nil)
+	c.wantRC(policySigned(s, []byte("other")), rcParamN(rcSignature, 5))
+}

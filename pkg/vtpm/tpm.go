@@ -555,6 +555,12 @@ func (c *cmdCtx) checkPolicy(i int, su *sessUse, admin bool) uint32 {
 	if s.localitySet && s.localities&(1<<t.locality) == 0 {
 		return rcLocality
 	}
+	if s.nvWrittenSet {
+		nv := t.nv[h]
+		if uint8(h>>24) != htNVIndex || nv == nil || nv.has(nvWritten) != s.nvWritten {
+			return rcSessN(rcPolicyFail, n)
+		}
+	}
 	return rcSuccess
 }
 

@@ -356,7 +356,8 @@ func (c *cmdCtx) parseSessions(r *reader) uint32 {
 		if su.attrs&sessReserved != 0 {
 			return rcSessN(rcReservedBits, n)
 		}
-		if su.attrs&(sessAudit|sessAuditEx|sessAuditRst) != 0 {
+		auditAttrs := su.attrs & (sessAudit | sessAuditEx | sessAuditRst)
+		if auditAttrs != 0 && (su.handle == rsPW || su.attrs&sessAudit == 0) {
 			return rcSessN(rcAttributes, n)
 		}
 		su.isAuth = n <= c.cmd.auth
@@ -378,7 +379,14 @@ func (c *cmdCtx) parseSessions(r *reader) uint32 {
 			}
 			seen[su.handle] = true
 			su.s = s
-			if !su.isAuth && su.attrs&(sessDecrypt|sessEncrypt) == 0 {
+			if auditAttrs != 0 && s.typ != seHMAC {
+				return rcSessN(rcAttributes, n)
+			}
+			// An audit session stays an audit session for every later use.
+			if s.audit && su.attrs&sessAudit == 0 {
+				return rcSessN(rcAttributes, n)
+			}
+			if !su.isAuth && su.attrs&(sessDecrypt|sessEncrypt|sessAudit) == 0 {
 				return rcSessN(rcAttributes, n)
 			}
 		}
@@ -616,6 +624,18 @@ func (c *cmdCtx) buildResponse() []byte {
 		if n <= len(params)-2 {
 			copy(params[2:], paramCrypt(su.s, c.sessionCryptKey(c.enc), su.s.nonceTPM, su.nonceCaller, params[2:2+n], true))
 		}
+	}
+	for _, su := range c.sess {
+		if su.s == nil || su.attrs&sessAudit == 0 {
+			continue
+		}
+		s := su.s
+		if !s.audit || su.attrs&sessAuditRst != 0 {
+			s.audit = true
+			s.auditDigest = make([]byte, hashSize(s.authHash))
+		}
+		rp := hashBytes(s.authHash, u32be(rcSuccess), u32be(c.cmd.cc), params)
+		s.auditDigest = hashBytes(s.authHash, s.auditDigest, c.cpHash(s.authHash), rp)
 	}
 	var w writer
 	w.u16(c.tag)

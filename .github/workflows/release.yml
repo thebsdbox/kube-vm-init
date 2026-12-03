@@ -42,7 +42,7 @@ jobs:
 
       - name: Build and extract release assets
         env:
-          JOBS: '2'
+          JOBS: "2"
         run: bash shirudo/build.sh build
 
       - name: Upload public assets for publishing

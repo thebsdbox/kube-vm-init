@@ -181,13 +181,29 @@ scripts are now consolidated in that one entry point; see
 ```
 qemu-system-x86_64 -nographic \
   -kernel ./linux \
-  -append "entrypoint=/docker-entrypoint.sh root=/dev/sda console=ttyS0" \
+   -append "entrypoint=/docker-entrypoint.sh newroot=/dev/sda console=ttyS0" \
   -initrd ./initramfs.cpio.gz \
   -hda ./disk.img \
   -m 1G
 ```
 
 Note: the `-append` is where we pass things to be read at runtime.. the k/v entrypoint=.. is where you pass what you want to start from the disk image!
+
+### Growing the root filesystem
+
+When `newroot=` points to an ext4 block device that the host has already
+enlarged, ginit grows the mounted filesystem to use the extra space before
+starting vTPM, Shirudo, or the guest entrypoint. This uses the Linux ext4
+resize ioctl directly; the guest does not need `resize2fs` or `e2fsprogs`.
+It does not grow the block device, rewrite partition tables, extend LVM
+volumes, or shrink a filesystem. If `newroot=` names a partition or an LV,
+that device must already expose the larger capacity. Resize errors are
+logged and do not stop boot.
+
+Pass `ginit.resize_root=0` to disable automatic growth. Large expansions
+can exhaust ext4's reserved group-descriptor space and cause the kernel to
+enable `meta_bg`. Disable automatic growth if your disk inspector cannot
+read that layout and retaining compatibility is required.
 
 ## bpffs bind mount guard
 

@@ -150,11 +150,17 @@ func main() {
 		slog.Error(fmt.Sprintf("Tetragon error: [%v]", err))
 	}
 
-	_, err = realm.MountRootVolume(stuffs["newroot"])
+	rootDevice := stuffs["newroot"]
+	rootMounts, err := realm.MountRootVolume(rootDevice)
 	if err != nil {
 		slog.Error(fmt.Sprintf("Disk Error: [%v]", err))
 	}
 	rootMounted := err == nil
+	if rootMounted && stuffs["ginit.resize_root"] != "0" {
+		if err := realm.GrowExt4(rootDevice, rootMounts.GetMount("root").Path); err != nil {
+			slog.Warn("Could not grow ext4 root filesystem; continuing boot", "device", rootDevice, "error", err)
+		}
+	}
 	startVTPM(stuffs, rootMounted)
 	if !startShirudo(stuffs, rootMounted) {
 		slog.Error("Shirudo is required but did not start, powering off")

@@ -189,6 +189,56 @@ qemu-system-x86_64 -nographic \
 
 Note: the `-append` is where we pass things to be read at runtime.. the k/v entrypoint=.. is where you pass what you want to start from the disk image!
 
+### Fallback entrypoints
+
+When the image's init program is not known in advance, list fallbacks with
+`ginit.entrypoints=/sbin/init,/init,/bin/sh` (comma-separated absolute paths,
+no arguments). After `chroot`, ginit tries `entrypoint=` first and then each
+fallback in order, executing the first one the kernel accepts. Missing files,
+non-executable files and scripts whose interpreter is missing are logged and
+skipped. A program that starts and later exits is not retried. The vsock
+guest configuration below can also supply them (`entrypoints`, with arguments).
+
+### Guest configuration over virtio-vsock
+
+The kernel command line keeps working unchanged. When kube-vm also sets
+`ginit.config_port=N`, ginit connects to host CID 2, port N early in boot and
+reads one JSON document (at most 64 KiB; retried briefly while the transport
+comes up). If it cannot be fetched, ginit continues with the command line
+alone.
+
+```json
+{
+  "version": 1,
+  "hostname": "web-01",
+  "root": "/dev/vda",
+  "entrypoint": ["/sbin/init"],
+  "entrypoints": [["/init"], ["/bin/sh", "-l"]],
+  "network": {
+    "interfaces": [
+      {"name": "eth0", "mode": "dhcp"},
+      {"mac": "02:5a:11:20:30:40", "mode": "static", "addresses": ["192.168.50.10/24"],
+       "gateway": "192.168.50.1", "mtu": 1450}
+    ],
+    "nameservers": ["1.1.1.1"],
+    "search": ["lab.internal"]
+  },
+  "params": {"ginit.resize_root": "0"}
+}
+```
+
+- Values are overlaid on `/proc/cmdline`: `params` first, then the typed
+  fields (`hostname`, `root` → `newroot`, `entrypoint`/`entrypoints`).
+  `ginit.*_port` params are ignored.
+- When `network.interfaces` is present it replaces `dhcp=true`: each interface
+  (matched by `mac`, else `name`) is brought up with `dhcp`, `static`
+  addresses plus an optional default `gateway`, or `none` (link up only), and
+  an optional `mtu`. Without it, the legacy `dhcp=true` handling on eth0 runs.
+- `nameservers`/`search` are written to the new root's `/etc/resolv.conf`
+  instead of `dns=`.
+- Unknown fields are ignored so newer hosts stay compatible; a newer
+  `version` is rejected and the command line is used.
+
 ### Growing the root filesystem
 
 When `newroot=` points to an ext4 block device that the host has already

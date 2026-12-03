@@ -105,6 +105,19 @@ func DefaultMounts() *Mounts {
 
 	m.Mount = append(m.Mount, tmp)
 
+	// Keep volatile state on a real /run mount so guest systemd does not
+	// cover initramfs runtime mounts with a fresh tmpfs during handoff.
+	run := Mount{
+		Name:    "run",
+		Source:  "tmpfs",
+		Path:    "/run",
+		FSType:  "tmpfs",
+		Flags:   syscall.MS_NOSUID | syscall.MS_NODEV,
+		Mode:    0755,
+		Options: "mode=0755",
+	}
+	m.Mount = append(m.Mount, run)
+
 	//
 	usr := Mount{
 		CreateMount: false,

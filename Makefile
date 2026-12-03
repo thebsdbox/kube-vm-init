@@ -20,7 +20,25 @@ SRC = $(shell find . -type f -name '*.go' -not -path "./vendor/*")
 DOCKERTAG ?= $(VERSION)
 REPOSITORY = thebsdbox
 
-.PHONY: all build clean install uninstall fmt simplify check run generate
+.PHONY: all build clean install uninstall fmt simplify check run generate release-assets shirudo-prereqs shirudo-check shirudo-test shirudo-script-tests
+
+# Build all seven release assets in Docker and extract them on success.
+# Only Docker/Buildx is required on the host; Ubuntu 26.04 provides build tools.
+# Environment overrides include OUTPUT_DIR, KERNEL_VERSION, LLVM and JOBS.
+release-assets:
+	@bash ./shirudo/build.sh build
+
+shirudo-prereqs:
+	@bash ./shirudo/build.sh prereqs
+
+shirudo-check:
+	@bash ./shirudo/build.sh check
+
+shirudo-test:
+	@bash ./shirudo/build.sh all
+
+shirudo-script-tests:
+	@docker buildx build --platform linux/amd64 --target shirudo-script-tests --load -t shirudo-script-tests:local -f initrd.Dockerfile .
 
 all: check install
 

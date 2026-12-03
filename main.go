@@ -17,8 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// bpffsGuard keeps the bpffs bind mount guard's eBPF programs attached for
-// the lifetime of init.
+// bpffsGuard keeps the generic guard attached until init exits or Shirudo
+// takes over enforcement.
 var bpffsGuard *bpffsguard.Guard
 
 func main() {
@@ -74,6 +74,10 @@ func main() {
 	tmp := m.GetMount("tmp")
 	tmp.CreateMount = true
 	tmp.EnableMount = true
+
+	run := m.GetMount("run")
+	run.CreateMount = true
+	run.EnableMount = true
 
 	sys := m.GetMount("sys")
 	sys.CreateMount = true
@@ -256,6 +260,11 @@ func enterChrootStage() error {
 
 	if err := syscall.Mount("proc", "/proc", "proc", 0, ""); err != nil {
 		return fmt.Errorf("mount proc: %w", err)
+	}
+	if os.Getenv(shirudoReadyEnv) == "1" {
+		if err := checkShirudoRuntime("/"); err != nil {
+			return fmt.Errorf("Shirudo runtime lost during root handoff: %w", err)
+		}
 	}
 	if port := os.Getenv("GINIT_VSOCK_PORT"); port != "" {
 		if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {

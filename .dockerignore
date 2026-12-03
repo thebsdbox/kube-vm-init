@@ -1,0 +1,11 @@
+kernel/*
+!kernel/.config
+!kernel/build.sh
+output/
+shirudo/*.img
+shirudo/shirudo-runtime.tar.gz
+shirudo/SHA256SUMS
+shirudo/examples/
+shirudo/logs/
+shirudo/kernel-*/
+.git/

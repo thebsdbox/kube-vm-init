@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 
 	"log/slog"
@@ -126,7 +127,19 @@ func main() {
 		slog.Error(err.Error())
 	}
 
-	if stuffs["dhcp"] == "true" {
+	guestCfg, err := fetchGuestConfig(stuffs[configPortCmdline], dialHostConfig, time.Sleep)
+	if err != nil {
+		slog.Error(fmt.Sprintf("guest configuration unavailable, using kernel command line: [%v]", err))
+	} else if guestCfg != nil {
+		slog.Info("Loaded guest configuration over vsock")
+		applyGuestConfig(stuffs, guestCfg)
+	}
+
+	if guestCfg.hasTypedNetwork() {
+		if err := realm.ConfigureInterfaces(interfaceConfigs(guestCfg.Network.Interfaces)); err != nil {
+			slog.Error(fmt.Sprintf("Error configuring interfaces: [%v]", err))
+		}
+	} else if stuffs["dhcp"] == "true" {
 		slog.Info("Starting DHCP client")
 		go realm.DHCPClient()
 	}
@@ -175,12 +188,21 @@ func main() {
 		}
 	}
 
-	if stuffs["dns"] != "" {
+	if guestCfg != nil && guestCfg.Network != nil && (len(guestCfg.Network.Nameservers) > 0 || len(guestCfg.Network.Search) > 0) {
+		slog.Info("Setting DNS from guest configuration", "nameservers", guestCfg.Network.Nameservers, "search", guestCfg.Network.Search)
+		if err := realm.SetResolver(guestCfg.Network.Nameservers, guestCfg.Network.Search); err != nil {
+			slog.Error(fmt.Sprintf("Error setting DNS: [%v]", err))
+		}
+	} else if stuffs["dns"] != "" {
 		slog.Info(fmt.Sprintf("Setting DNS to %s", stuffs["dns"]))
 		err = realm.SetDNS(stuffs["dns"])
 		if err != nil {
 			slog.Error(fmt.Sprintf("Error setting DNS: [%v]", err))
 		}
+	}
+	entrypoints, err := encodeEntrypoints(entrypointCandidates(stuffs, guestCfg))
+	if err != nil {
+		slog.Error(fmt.Sprintf("Error encoding entrypoints: [%v]", err))
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -194,6 +216,7 @@ func main() {
 	cmd.Env = append(os.Environ(),
 		"GINIT_CHROOT=/mnt",
 		fmt.Sprintf("GINIT_ENTRYPOINT=%s", stuffs["entrypoint"]),
+		fmt.Sprintf("%s=%s", entrypointsEnv, entrypoints),
 		fmt.Sprintf("GINIT_VSOCK_PORT=%s", stuffs["ginit.vsock_port"]),
 		fmt.Sprintf("%s=%s", logPortEnv, hostLogPort()),
 	)
@@ -247,9 +270,9 @@ func enterChrootStage() error {
 		return nil
 	}
 
-	entrypoint := os.Getenv("GINIT_ENTRYPOINT")
-	if entrypoint == "" {
-		return fmt.Errorf("missing GINIT_ENTRYPOINT")
+	candidates, err := chrootEntrypoints(os.Getenv(entrypointsEnv), os.Getenv("GINIT_ENTRYPOINT"))
+	if err != nil {
+		return err
 	}
 
 	if err := syscall.Chroot(newRoot); err != nil {
@@ -280,14 +303,7 @@ func enterChrootStage() error {
 			return err
 		}
 	}
-	entries := splitQuotedFields(entrypoint)
-	if len(entries) == 0 {
-		return fmt.Errorf("empty entrypoint")
-	}
-	entrypoint = entries[0]
-	args := append([]string{entrypoint}, entries[1:]...)
-
-	return syscall.Exec(entrypoint, args, os.Environ())
+	return execFirst(candidates, os.Environ(), syscall.Exec)
 }
 
 func splitQuotedFields(input string) []string {

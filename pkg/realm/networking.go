@@ -116,8 +116,14 @@ func ApplyNetplan(chroot string) error {
 	return nil
 }
 
-// DHCPClient starts the DHCP client listening for a lease
+// DHCPClient starts the DHCP client on eth0 listening for a lease
 func DHCPClient() error {
+	return DHCPClientOn(ifname)
+}
+
+// DHCPClientOn starts a DHCP client on the named interface and runs until
+// SIGINT or SIGTERM.
+func DHCPClientOn(ifname string) error {
 
 	// Bring up interface
 	ifaceDev, err := netlink.LinkByName(ifname)
@@ -160,15 +166,23 @@ func DHCPClient() error {
 				slog.Info(fmt.Sprintf("Adding address %s to link %s", cidr.String(), iface.Name))
 			}
 
-			// Apply default gateway so we can route outside
+			// Apply default gateway so we can route outside. Prefer the
+			// advertised router and fall back to the DHCP server.
+			gateway := lease.ServerID
+			if len(lease.Router) > 0 {
+				gateway = lease.Router[0]
+			}
 			route := netlink.Route{
 				Scope: netlink.SCOPE_UNIVERSE,
-				Gw:    lease.ServerID,
+				Gw:    gateway,
+			}
+			if link != nil {
+				route.LinkIndex = link.Attrs().Index
 			}
 			if err := netlink.RouteAdd(&route); err != nil {
 				slog.Error(fmt.Sprintf("Error setting gateway [%v]", err))
 			} else {
-				slog.Info(fmt.Sprintf("Adding gateway %s to link %s", lease.ServerID.String(), iface.Name))
+				slog.Info(fmt.Sprintf("Adding gateway %s to link %s", gateway.String(), iface.Name))
 			}
 		},
 	}
@@ -233,10 +247,10 @@ func SetHostname(hostname string) error {
 }
 
 func SetDNS(nameserver string) error {
-	resolvConf := fmt.Sprintf("nameserver %s\n", nameserver)
-	err := os.WriteFile("/mnt/etc/resolv.conf", []byte(resolvConf), 0644)
-	if err != nil {
-		return err
-	}
-	return nil
+	return SetResolver([]string{nameserver}, nil)
+}
+
+// SetResolver writes the new root's /etc/resolv.conf.
+func SetResolver(nameservers, search []string) error {
+	return os.WriteFile("/mnt/etc/resolv.conf", []byte(RenderResolvConf(nameservers, search)), 0644)
 }

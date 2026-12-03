@@ -58,11 +58,12 @@ The `image2disk.sh <name:tag>` script will pull a docker image and convert it to
 ### Release builds
 
 Publishing a GitHub release runs [the release workflow](.github/workflows/release.yml)
-against the release tag. It builds an x86-64 kernel without modules using
-[kernel/build.sh](kernel/build.sh) and the configuration in the kernel folder,
-and builds the initramfs using [ginit.sh](ginit.sh). It also builds the Shirudo
-kernel and signed initramfs described below. All builds must succeed
-before assets are attached to the release:
+against the release tag. It runs the same containerized build as
+`make release-assets`: the stock kernel, base initramdisks, Shirudo-patched
+kernel, signed bootstrap and matching runtime are built in Docker. Signing
+and runtime preparation use Ubuntu 26.04 with OpenSSL ML-DSA support; the
+runner does not need that Ubuntu version or any native build toolchains.
+All builds and checksum verification must succeed before publishing:
 
 - `linux-<kernel-version>-amd64` — bootable kernel image (bzImage).
 - `initramfs-init.cpio.gz` — init-only initramfs.
@@ -70,7 +71,7 @@ before assets are attached to the release:
 - `initramfs.cpio.gz` — full initramfs with init, Busybox, and Tetragon.
 - `linux-shirudo-amd64` — Shirudo-patched bootable kernel.
 - `initramfs-shirudo.cpio.gz` — ginit, Busybox, and signed Shirudo bootstrap settings.
-- `shirudo-runtime.tar.gz` — matching signed runtime and config images.
+- `shirudo-runtime.tar.gz` — matching signed runtime/config images and target userland installation tree.
 - `SHA256SUMS` — SHA-256 checksums for all release assets.
 
 The kernel configuration ([kernel/.config](kernel/.config)) is a slim,
@@ -103,49 +104,61 @@ The selected kernel version must be available on kernel.org.
 
 ### Experimental Shirudo artifacts
 
-Build the optional x86-64 kernel from the pinned, checksum-verified
-[Shirudo](https://github.com/shirudo-dev/shirudo) CI source snapshot. It
-keeps Shirudo's signed BPF loader and LSM patches and enables the TPM proxy,
-virtio-MMIO (including console and vsock), and PID namespaces for ginit.
-
-On Ubuntu, install the kernel build dependencies (LLVM 20 matches the
-pinned upstream build):
+Build **all seven release assets and their checksums locally**, without
+GitHub Actions, using [shirudo/build.sh](shirudo/build.sh):
 
 ```sh
-sudo apt-get install --no-install-recommends \
-    make clang-20 lld-20 llvm-20 flex bison bc pahole zstd xz-utils openssl \
-    libelf-dev libssl-dev pkgconf cpio binutils
-LLVM=-20 bash shirudo.sh kernel
+# Install Docker Engine and Buildx; allow the current user to use Docker.
+make shirudo-check            # Docker daemon / Buildx access only
+JOBS=8 make release-assets    # build in Docker, then extract completed assets
 ```
 
-Allow several GiB for the unpacked sources and build files. The kernel build
-uses all available cores (`nproc`) by default. Use `OUTPUT_DIR` to select a
-filesystem with enough space and `JOBS` to limit parallel jobs on
-memory-constrained hosts.
+The host needs Bash, coreutils and Docker with Buildx—not Ubuntu 26.04,
+OpenSSL, LLVM, Go, libguestfs or signing tools. The build always targets
+`linux/amd64`. [initrd.Dockerfile](initrd.Dockerfile) supplies an Ubuntu 26.04
+toolchain/signing environment, verifies ML-DSA support, and uses the existing
+base-ramdisk stages. The default target used by [ginit.sh](ginit.sh) still
+builds only the original three ramdisks.
 
-Build the static `shirudo-target` executable with `make target` in the
-Shirudo checkout, following its [build requirements](https://docs.shirudo.dev/operate/plan/system-requirements.html).
+`OUTPUT_DIR` selects where kernels and ramdisks are extracted (`./output`
+by default). Other generated assets live under `./shirudo`. Compiler objects and downloads stay in Docker's
+build cache, so allow tens of GiB in Docker's storage. `JOBS` limits jobs per
+kernel build; BuildKit may build the two kernels concurrently. The daemon
+must permit unlimited memlock for the signing tools. No privileged container,
+host Docker socket mount, host kernel or KVM device is required: libguestfs
+uses QEMU software emulation inside the build. The runtime preparation can
+therefore be slow. This still downloads public source snapshots and an
+Ubuntu cloud image; it does not require successful Actions jobs or `gh` access.
 
-```sh
-bash shirudo.sh initramfs output/initramfs-busybox.cpio.gz /path/to/shirudo-target
-```
+The unified script builds the stock kernel and three base ramdisks, then the
+pinned, checksum-verified [Shirudo](https://github.com/shirudo-dev/shirudo)
+kernel with [shirudo/kernel.config](shirudo/kernel.config). The signed bundle
+is built entirely inside Ubuntu from the pinned revision against **that kernel's BTF**, not
+a separately downloaded kernel. It packages `/usr/bin/shirudo`, the trusted
+certificate and authenticated settings into the Busybox ramdisk and exports
+the matching public runtime/config images, target executable, systemd units,
+authenticated-runtime drop-ins, initrd tools and public bootstrap inputs.
+Private signing keys are not in
+the final artifact image, runtime archive or checksum manifest. They are
+removed before the signed build layer is committed. These are experimental
+test-bundle assets, not production policy.
 
-The initramfs step needs GNU `cpio` and `readelf` and adds `/usr/bin/shirudo`
-to the supplied ginit + BusyBox archive. `OUTPUT_DIR` defaults to `output`.
-The artifacts are `linux-shirudo-amd64` and `initramfs-shirudo.cpio.gz`;
-the local command above only adds the executable.
+Like [ginit.sh](ginit.sh), the driver loads the finished image, creates a
+stopped container and copies out its artifacts. Extraction is staged and
+checksum-verified before replacing old outputs; the container is removed
+even if extraction fails. `bash shirudo/build.sh checksums` verifies a completed
+export. Former host-native build subcommands are replaced by the one Docker
+build. See [shirudo/README.md](shirudo/README.md) for overrides, artifact
+contents, containerized tests and VM commands.
 
-The release workflow instead builds a signed bundle from the pinned Shirudo
-revision using the freshly built kernel's BTF, then packages it with
-`shirudo-vm.sh initramfs`. The released `initramfs-shirudo.cpio.gz` includes
-`/init`, Busybox, `/usr/bin/shirudo`, the trusted operator certificate, and
-authenticated bootstrap settings. It publishes `shirudo-runtime.tar.gz` with
-the matching public runtime and config images; private signing keys are not
-uploaded. These are experimental test-bundle assets, not production policy.
-
-Extract `shirudo-runtime.tar.gz` into `/var/lib/shirudo/images` on the guest's
-root disk, and boot the kernel and initramfs from the **same release** with
-the command line in [docs/shirudo-vtpm.md](docs/shirudo-vtpm.md).
+Use `bash shirudo/build.sh disk` to install the image blobs **and** the target
+userland, bootstrap inputs, enabled services/timers and runtime drop-ins on
+the guest root disk, publishing it atomically at
+`/var/lib/kube-vm/base-disks/shirudo-verity.img`. The archive is no longer just eight image blobs: its
+`target/` tree must be installed relative to the guest root, not copied
+under the images directory. The disk step recreates the disk from its base;
+preserve guest changes first. Boot the kernel, initramfs and runtime from the **same build** with
+the command line in [shirudo/README.md](shirudo/README.md).
 Pass
 `ginit.vtpm=ephemeral` for a disposable TPM, or `ginit.vtpm=1` with a
 writable `newroot=` volume for persistent state, and `ginit.shirudo=init` to
@@ -158,9 +171,10 @@ or attestation chain. For production integration, follow Shirudo's
 
 `ginit.vtpm=ephemeral|1` serves a software TPM 2.0 and `ginit.shirudo=init|try`
 runs `shirudo init` from the initramfs before the guest's init starts.
-`shirudo-vm.sh` builds the signed bundle, repacks the initramfs, boots a VM under
-kube-vm and exercises `shirudo upatch` and `shirudo attest`; see
-[docs/shirudo-vtpm.md](docs/shirudo-vtpm.md).
+`bash shirudo/build.sh all` builds every asset, prepares a root disk, boots a VM under
+kube-vm and exercises `shirudo upatch` and `shirudo attest`. All Shirudo build
+scripts are now consolidated in that one entry point; see
+[shirudo/README.md](shirudo/README.md).
 
 ## Starting
 

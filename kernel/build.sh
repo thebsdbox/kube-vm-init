@@ -78,7 +78,8 @@ if [[ -s "$modular_options" ]] && grep -Fx -f "$modular_options" "$build_config"
     exit 1
 fi
 
-echo "Building Linux $version bzImage with $(nproc) parallel jobs (no modules)..."
-make -C "$source_dir" O="$build_dir" -j"$(nproc)" bzImage
+jobs=${JOBS:-$(nproc)}
+echo "Building Linux $version bzImage with $jobs parallel jobs (no modules)..."
+make -C "$source_dir" O="$build_dir" -j"$jobs" bzImage
 echo "Kernel build complete: $build_dir"
 echo "Bootable image: $build_dir/arch/x86/boot/bzImage"

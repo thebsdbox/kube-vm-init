@@ -13,7 +13,7 @@ import (
 // A separate process survives the entrypoint exec while retaining its private
 // mount namespace and chroot. Mounts made by an initramfs-side proxy are hidden
 // from an OS whose mounts have already been marked private.
-func launchVSockService(port string) error {
+func launchVSockService(port string, root *os.File) error {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("create vsock readiness pipe: %w", err)
@@ -24,6 +24,10 @@ func launchVSockService(port string) error {
 	cmd.Env = append(os.Environ(), "GINIT_VSOCK_SERVICE="+port)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.ExtraFiles = []*os.File{writer}
+	if root != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, root)
+		cmd.Env = append(cmd.Env, "GINIT_VSOCK_INITROOT=4")
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start vsock service: %w", err)
 	}

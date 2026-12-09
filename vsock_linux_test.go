@@ -103,3 +103,41 @@ func TestProxyReportsMissingSocket(t *testing.T) {
 		t.Fatalf("missing guest failure response: %q", stream.output.String())
 	}
 }
+
+func TestDialGuestSocketFallsBackToInitRoot(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "ginit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(base)
+	initDir := filepath.Join(base, "init")
+	if err := os.MkdirAll(filepath.Join(initDir, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(initDir, "run", "x.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			c.Close()
+		}
+	}()
+	root, err := os.Open(initDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	initRoot = root
+	defer func() { initRoot = nil }()
+
+	conn, err := dialGuestSocket(filepath.Join(base, "missing", "run", "x.sock"), "/run/x.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if _, err := dialGuestSocket(filepath.Join(base, "missing", "y.sock"), "/run/y.sock"); err == nil {
+		t.Fatal("expected error for a socket in neither root")
+	}
+}

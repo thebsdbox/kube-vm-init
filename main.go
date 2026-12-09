@@ -40,6 +40,9 @@ func main() {
 			slog.Error(fmt.Sprintf("disable vsock service dumping: %v", err))
 			os.Exit(1)
 		}
+		if os.Getenv("GINIT_VSOCK_INITROOT") == "4" {
+			initRoot = os.NewFile(4, "initramfs-root")
+		}
 		listener, err := startVSockProxy(port)
 		if err != nil {
 			slog.Error(fmt.Sprintf("vsock service: %v", err))
@@ -108,6 +111,22 @@ func main() {
 		slog.Error(fmt.Sprintf("Error mounting: [%v]", err))
 	}
 
+	// Catch shutdown signals before anything else can send them: Go's
+	// default action would exit init and panic the kernel.
+	sigc := make(chan os.Signal, 1)
+	signal.Notify(sigc,
+		syscall.SIGHUP,
+		syscall.SIGINT,
+		syscall.SIGTERM,
+		syscall.SIGQUIT,
+		syscall.SIGUSR2,
+		syscall.SIGPWR)
+	// Have Ctrl-Alt-Del send SIGINT to init instead of restarting at once
+	// without syncing the disks.
+	if err := unix.Reboot(unix.LINUX_REBOOT_CMD_CAD_OFF); err != nil {
+		slog.Warn("Could not route Ctrl-Alt-Del to init", "error", err)
+	}
+
 	// HERE IS WHERE THE MAIN CODE GOES
 	slog.Info("Starting ginit")
 	//time.Sleep(time.Second * 2)
@@ -134,6 +153,7 @@ func main() {
 		slog.Info("Loaded guest configuration over vsock")
 		applyGuestConfig(stuffs, guestCfg)
 	}
+	shutdownTimeout := shutdownTimeoutFromCmdline(stuffs)
 
 	if guestCfg.hasTypedNetwork() {
 		if err := realm.ConfigureInterfaces(interfaceConfigs(guestCfg.Network.Interfaces)); err != nil {
@@ -177,7 +197,7 @@ func main() {
 	startVTPM(stuffs, rootMounted)
 	if !startShirudo(stuffs, rootMounted) {
 		slog.Error("Shirudo is required but did not start, powering off")
-		realm.Reboot()
+		safeShutdown(actionPowerOff, shutdownTimeout, nil, nil)
 	}
 
 	if stuffs["hostname"] != "" {
@@ -208,7 +228,7 @@ func main() {
 	if err != nil {
 		slog.Error(fmt.Sprintf("unable to resolve current executable: [%v]", err))
 		realm.Shell()
-		realm.Reboot()
+		safeShutdown(actionReboot, shutdownTimeout, nil, nil)
 	}
 
 	cmd := exec.Command(self)
@@ -223,33 +243,40 @@ func main() {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWNS,
 	}
-	sigc := make(chan os.Signal, 1)
-	signal.Notify(sigc,
-		syscall.SIGHUP,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-		syscall.SIGQUIT)
-
-	go func() {
-		s := <-sigc
-		if s == syscall.SIGTERM {
-			slog.Info("Restarting")
-			realm.Reboot()
-		}
-		slog.Info("received signal", "signal", s.String())
-	}()
-	err = cmd.Start()
-	if err != nil {
+	guestDone := make(chan struct{})
+	if err := cmd.Start(); err != nil {
 		slog.Error(fmt.Sprintf("command error [%v]", err))
-	}
-	err = cmd.Wait()
-	if err != nil {
-		slog.Error(fmt.Sprintf("error [%v]", err))
+		close(guestDone)
+	} else {
+		go func() {
+			if err := cmd.Wait(); err != nil {
+				slog.Error(fmt.Sprintf("error [%v]", err))
+			}
+			close(guestDone)
+		}()
 	}
 
-	realm.Shell()
-
-	realm.Reboot()
+	for {
+		select {
+		case s := <-sigc:
+			action, ok := signalAction(s)
+			if !ok {
+				slog.Info("received signal", "signal", s.String())
+				continue
+			}
+			slog.Info("Shutdown requested", "signal", s.String(), "action", action)
+			safeShutdown(action, shutdownTimeout, cmd.Process, guestDone)
+		case <-guestDone:
+			action, requested := guestExitAction(cmd.ProcessState)
+			slog.Info("Guest init exited", "shutdown_requested", requested, "action", action)
+			if !requested {
+				// The guest stopped without asking for a shutdown; keep
+				// the rescue shell before restarting.
+				realm.Shell()
+			}
+			safeShutdown(action, shutdownTimeout, nil, guestDone)
+		}
+	}
 }
 
 // initStage names the running process for host log records.
@@ -273,6 +300,15 @@ func enterChrootStage() error {
 	candidates, err := chrootEntrypoints(os.Getenv(entrypointsEnv), os.Getenv("GINIT_ENTRYPOINT"))
 	if err != nil {
 		return err
+	}
+
+	var initramfsRoot *os.File
+	if os.Getenv("GINIT_VSOCK_PORT") != "" {
+		initramfsRoot, err = os.Open("/")
+		if err != nil {
+			return fmt.Errorf("open initramfs root: %w", err)
+		}
+		defer initramfsRoot.Close()
 	}
 
 	if err := syscall.Chroot(newRoot); err != nil {
@@ -299,7 +335,7 @@ func enterChrootStage() error {
 		if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
 			return fmt.Errorf("disable guest entrypoint core dumps: %w", err)
 		}
-		if err := launchVSockService(port); err != nil {
+		if err := launchVSockService(port, initramfsRoot); err != nil {
 			return err
 		}
 	}

@@ -255,6 +255,47 @@ can exhaust ext4's reserved group-descriptor space and cause the kernel to
 enable `meta_bg`. Disable automatic growth if your disk inspector cannot
 read that layout and retaining compatibility is required.
 
+### Shutting down
+
+ginit never restarts or powers off the VM without first flushing the disks.
+The shutdown runs when:
+
+- The guest calls `reboot(2)`, for example through `systemctl poweroff` or
+  `reboot`. A restart request restarts the VM, and a halt or power-off
+  request powers it off.
+- ginit receives a signal: `SIGTERM` or `SIGINT` restarts the VM, and
+  `SIGUSR2` or `SIGPWR` powers it off. ginit routes Ctrl-Alt-Del to
+  `SIGINT`, so it uses the same path.
+- The guest entrypoint exits on its own. ginit opens the rescue shell, as
+  before, and then restarts the VM.
+- A required Shirudo fails to start. ginit powers the VM off.
+
+ginit performs these steps in order:
+
+1. If the guest is still running, ginit asks it to stop.
+   - systemd receives `SIGRTMIN+3`, `SIGRTMIN+4` or `SIGRTMIN+5`, which
+     start its halt, power-off or reboot target.
+   - Other entrypoints receive `SIGTERM`.
+   - An entrypoint that does not handle the signal is killed immediately.
+     As PID 1 of its namespace, it would otherwise never see the signal.
+   - If the guest is still running after two thirds of the timeout, ginit
+     kills its whole PID namespace.
+2. ginit sends `SIGTERM` to its remaining helpers, then `SIGKILL` after
+   5 seconds. The helpers are Tetragon and the vTPM service, which writes
+   persistent TPM state to the root volume on `SIGTERM`.
+3. ginit syncs the filesystems.
+4. ginit remounts each block-backed filesystem read-only, which commits the
+   ext4 journal. These include the `newroot=` volume and Shirudo's
+   dm-verity mounts.
+5. ginit unmounts those filesystems and everything mounted beneath them,
+   deepest first. It retries busy mounts until the timeout.
+6. ginit syncs again and calls `reboot(2)`.
+
+Set the overall limit with `ginit.shutdown_timeout=`, in seconds (`45`) or
+as a Go duration (`1m30s`). The default is 30 seconds. If the kernel stops
+making progress, for example on a hung disk, a watchdog carries out the
+restart or power-off 10 seconds after the limit.
+
 ## bpffs bind mount guard
 
 Before starting Tetragon, `ginit` (PID 1) loads the eBPF programs in

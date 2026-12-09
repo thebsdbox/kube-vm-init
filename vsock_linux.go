@@ -107,7 +107,7 @@ func proxyVSockConnection(fd int, conn io.ReadWriter, root string) error {
 	if err != nil {
 		return proxyError(conn, err)
 	}
-	unixConn, err := net.Dial("unix", target)
+	unixConn, err := dialGuestSocket(target, string(raw))
 	if err != nil {
 		return proxyError(conn, fmt.Errorf("connect %s: %w", raw, err))
 	}
@@ -130,6 +130,30 @@ func proxyVSockConnection(fd int, conn io.ReadWriter, root string) error {
 		return outErr
 	}
 	return inErr
+}
+
+// initRoot is the initramfs root, opened before the chroot into the guest OS.
+// Services started by kube-vm-init itself (for example Tetragon) keep their
+// sockets there, out of sight of the chrooted proxy.
+var initRoot *os.File
+
+// dialGuestSocket connects to a socket in the guest OS, falling back to the
+// same path in the initramfs root when the guest OS has no such socket.
+func dialGuestSocket(target, path string) (net.Conn, error) {
+	conn, err := net.Dial("unix", target)
+	if err == nil || initRoot == nil || !errors.Is(err, unix.ENOENT) {
+		return conn, err
+	}
+	// RESOLVE_IN_ROOT keeps symlinks and ".." inside the initramfs root.
+	fd, openErr := unix.Openat2(int(initRoot.Fd()), strings.TrimPrefix(path, "/"), &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_IN_ROOT,
+	})
+	if openErr != nil {
+		return nil, err
+	}
+	defer unix.Close(fd)
+	return net.Dial("unix", fmt.Sprintf("/proc/self/fd/%d", fd))
 }
 
 func proxyError(conn io.Writer, err error) error {
